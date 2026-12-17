@@ -17,7 +17,7 @@
 <script>
   const API_URL = (window.KILL_LOG_CONFIG && window.KILL_LOG_CONFIG.apiUrl) || "";
   // Label stock: width and height in inches, and the Zebra's resolution (203 or 300 dpi)
-  const LABEL = { width: 2, height: 1, dpi: 203 };
+  const LABEL = { width: 1.5, height: 1, dpi: 203 }; // Zebra GX420d, 1.5" × 1" labels
   </script>
 <style>
 /* PCG Style Kit · dark only */
@@ -560,24 +560,28 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   // One label per PDF page at the exact label size; QR drawn as solid squares so it prints crisp.
   const nudge=0; try{ localStorage.removeItem("kl-nudge"); }catch(e){}
 
+  const shortDate=s=>String(s||"").replace(/\/(\d{2})(\d{2})$/,"/$2"); // 12/16/2026 -> 12/16/26
+  function labelLines(r){ return [r.cultivar, "Cut "+shortDate(r.cutDate), [r.qty,r.medium].filter(Boolean).join(" "), r.tray?"Tray "+r.tray:""].filter(Boolean); }
+  function labelFonts(w,h){ return w<2 ? {big:9, small:6.5} : {big:Math.min(16,11*h), small:Math.min(10,7*h)}; }
+
   function labelsPdf(rows){
     const {w,h}=labelDims(), W=w*72, H=h*72, pad=0.04*72;
     const doc=new window.jspdf.jsPDF({orientation:W>=H?"landscape":"portrait",unit:"pt",format:[W,H]});
     const clean=s=>String(s||"").replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,'"').replace(/[^\x20-\x7E\xA0-\xFF]/g,"");
-    const big=Math.min(16,11*h), small=Math.min(10,7*h);
+    const {big,small}=labelFonts(w,h);
     rows.forEach((r,i)=>{
       if(i) doc.addPage([W,H],W>=H?"landscape":"portrait");
       const q=qrcode(0,"M"); q.addData(r.key); q.make();
       const shift=nudge*72; // points; positive moves up
-      const n=q.getModuleCount(), side=H-2*pad, cell=side/(n+8), x0=pad+4*cell, y0=pad+4*cell-shift;
+      const n=q.getModuleCount(), side=Math.min(H-2*pad, W*0.5), cell=side/(n+8), x0=pad+4*cell, y0=(H-side)/2+4*cell-shift;
       doc.setFillColor(0,0,0);
       for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(q.isDark(y,x)) doc.rect(x0+x*cell,y0+y*cell,cell+0.05,cell+0.05,"F");
-      const tx=pad+side+4, tw=W-tx-pad; let ty=pad+big-shift;
+      const tx=pad+side+3, tw=W-tx-pad; let ty=pad+big+2-shift;
       doc.setTextColor(0,0,0);
       doc.setFont("helvetica","bold"); doc.setFontSize(big); doc.text(clean(r.key),tx,ty);
       doc.setFont("helvetica","normal"); doc.setFontSize(small);
-      const lines=[clean(r.cultivar),"Cut "+clean(r.cutDate)+" "+clean(r.qty)+" "+clean(r.medium)].concat(r.tray?["Tray "+clean(r.tray)]:[]);
-      lines.forEach(l=>{ ty+=small*1.25; if(ty<=H-pad-shift) doc.text(doc.splitTextToSize(l,tw)[0]||"",tx,ty); });
+      const lines=labelLines(r).map(clean);
+      lines.forEach(l=>{ ty+=small*1.3; if(ty<=H-pad-shift) doc.text(doc.splitTextToSize(l,tw)[0]||"",tx,ty); });
     });
     return doc.output("blob");
   }
@@ -594,10 +598,10 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   function printLabels(){
     const rows=chosenRows(); if(!rows.length) return setLabelStatus("Select at least one tray to print.","err");
     if(isIOS) return shareLabelsPdf(rows); // iPhones can't open the print screen from a home-screen app
-    const {w,h}=labelDims(), qr=(h*0.92).toFixed(2), big=h>=2?14:Math.max(9,Math.round(h*13)), small=h>=2?10:Math.max(6.5,Math.round(h*8));
+    const {w,h}=labelDims(), qr=Math.min(h*0.92, w*0.5).toFixed(2), {big,small}=labelFonts(w,h);
     const body=rows.map(r=>{ const q=qrcode(0,"M"); q.addData(r.key); q.make();
-      return '<div class="lbl">'+q.createSvgTag({cellSize:4,margin:16,scalable:true})+'<div class="t"><b>'+esc(r.key)+'</b><span>'+esc(r.cultivar)+'</span><span>Cut '+esc(r.cutDate)+' '+esc(r.qty)+' '+esc(r.medium)+'</span>'+(r.tray?'<span>Tray '+esc(r.tray)+'</span>':'')+'</div></div>'; }).join("");
-    const css='@page{size:'+w+'in '+h+'in;margin:0}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;color:#000}.lbl{width:'+w+'in;height:'+h+'in;padding:.02in;display:flex;gap:.06in;align-items:center;overflow:hidden;page-break-after:always;break-after:page;box-sizing:border-box}.lbl:last-child{page-break-after:auto;break-after:auto}.lbl svg{width:'+qr+'in;height:'+qr+'in;flex:none;shape-rendering:crispEdges}.t{min-width:0}.t b{display:block;font-size:'+big+'pt;line-height:1.1}.t span{display:block;font-size:'+small+'pt;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
+      return '<div class="lbl">'+q.createSvgTag({cellSize:4,margin:16,scalable:true})+'<div class="t"><b>'+esc(r.key)+'</b>'+labelLines(r).map(l=>'<span>'+esc(l)+'</span>').join("")+'</div></div>'; }).join("");
+    const css='@page{size:'+w+'in '+h+'in;margin:0}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;color:#000}.lbl{width:'+w+'in;height:'+h+'in;padding:.02in;display:flex;gap:.03in;align-items:center;overflow:hidden;page-break-after:always;break-after:page;box-sizing:border-box}.lbl:last-child{page-break-after:auto;break-after:auto}.lbl svg{width:'+qr+'in;height:'+qr+'in;flex:none;shape-rendering:crispEdges}.t{min-width:0}.t b{display:block;font-size:'+big+'pt;line-height:1.1}.t span{display:block;font-size:'+small+'pt;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
       '.lbl>*{position:relative;top:'+(-nudge).toFixed(2)+'in}';
     // Print from this page itself (no new window), so you land right back in the app afterwards
     let sheet=$("printSheet"); if(!sheet){ sheet=document.createElement("div"); sheet.id="printSheet"; document.body.append(sheet); }
@@ -610,7 +614,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     // until the next print, because iPhones say "done" before the preview is drawn.
     void sheet.offsetHeight; // make sure the labels are laid out before printing
     try{ window.print(); }catch(e){ setLabelStatus("Printing isn’t available here. Try from Safari.","warn"); }
-    setLabelStatus("In the print dialog, pick the Zebra, set paper size to "+w+"\u2033 × "+h+"\u2033, margins None, scale 100%.","info");
+    setLabelStatus("In the print dialog, pick the Zebra, set Paper size to "+w+"\u2033 × "+h+"\u2033 and Margins to None (under More settings).","info");
   }
   function setLabelStatus(t,k){ setStatus(t,k); }
 
