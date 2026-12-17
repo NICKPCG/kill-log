@@ -236,6 +236,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div class="row mt"><button class="btn grow" id="selAll">Select all</button><button class="btn grow" id="selNone">Clear</button><button class="btn grow" id="refreshBtn">Refresh</button></div>
       <div class="list" id="labelsList"></div>
       <button class="btn primary mt" id="printBtn" style="width:100%">Print labels</button>
+      <button class="btn mt hidden" id="printDriverBtn" style="width:100%">Print through Windows instead</button>
     </div>
   </section>
 
@@ -595,7 +596,58 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     } else setLabelStatus("This phone can’t share files from the app. Open the Labels page in Safari instead.","warn");
   }
 
+  // ----- Zebra direct (ZPL through Zebra Browser Print): exact size and position, no Chrome or driver settings -----
+  const LABEL_TOP_DOTS=0;   // move everything down (+) or up (−) in printer dots (203 = 1 inch), if ever needed
+  function zplSafe(s){ return String(s||"").replace(/[\^~\\]/g," ").replace(/[^\x20-\x7E]/g,"").trim(); }
+  function fitText(s,maxChars){ s=zplSafe(s); return s.length>maxChars ? s.slice(0,maxChars-1).trimEnd()+"." : s; }
+  function buildZpl(rows){
+    const {w,h,dpi}=labelDims(), W=Math.round(w*dpi), H=Math.round(h*dpi);
+    return rows.map(r=>{
+      const q=qrcode(0,"M"); q.addData(r.key); q.make(); const n=q.getModuleCount();
+      const mag=Math.max(2,Math.min(10,Math.floor(Math.min(H*0.66,W*0.42)/n)));
+      const qrDots=n*mag, qx=12, qy=Math.max(0,Math.round((H-qrDots)/2)-10); // ^BQ draws ~10 dots below its origin
+      const tx=qx+qrDots+12, tw=W-tx-6;
+      const keyTxt=zplSafe(r.key); // never shortened: the font shrinks to fit instead
+      const big=Math.max(16,Math.min(Math.round(H*0.15),Math.floor(tw/(keyTxt.length*0.66))));
+      const small=Math.round(H*0.1), smallW=Math.round(small*0.85), maxSmall=Math.floor(tw/(smallW*0.58));
+      let y=Math.round(H*0.12);
+      let z="^XA^CI0^MNY^PW"+W+"^LL"+H+"^LH0,0^LT"+LABEL_TOP_DOTS+"^PON\n";
+      z+="^FO"+qx+","+qy+"^BQN,2,"+mag+"^FDMA,"+zplSafe(r.key)+"^FS\n";
+      z+="^FO"+tx+","+y+"^A0N,"+big+","+big+"^FD"+keyTxt+"^FS\n"; y+=big+Math.round(small*0.45);
+      labelLines(r).forEach(l=>{ if(y+small<=H-6){ z+="^FO"+tx+","+y+"^A0N,"+small+","+smallW+"^FD"+fitText(l,maxSmall)+"^FS\n"; y+=small+Math.round(small*0.25); } });
+      return z+"^PQ1^XZ";
+    }).join("\n");
+  }
+  async function browserPrint(path,opts){
+    const bases=["http://127.0.0.1:9100","https://127.0.0.1:9101"];
+    let last; for(const b of bases){ try{ const ctl=new AbortController(); const t=setTimeout(()=>ctl.abort(),3000);
+      const res=await fetch(b+path,Object.assign({signal:ctl.signal},opts||{})); clearTimeout(t); if(res.ok) return res; last=new Error("HTTP "+res.status); }catch(e){ last=e; } }
+    throw last||new Error("not found");
+  }
+  async function printZebra(rows){
+    if(typeof qrcode!=="function") return setLabelStatus("The QR library didn’t load. Reload and try again.","err");
+    $("printDriverBtn").classList.add("hidden");
+    setLabelStatus("Sending "+rows.length+" label"+(rows.length>1?"s":"")+" to the Zebra…","info");
+    let device;
+    try{ device=await (await browserPrint("/default?type=printer")).json(); }
+    catch(e){
+      $("printDriverBtn").classList.remove("hidden");
+      return setLabelStatus("Couldn’t reach Zebra Browser Print on this computer. Make sure it’s installed and running (its icon is by the clock), then tap Print labels again.","err");
+    }
+    if(!device||!device.uid){ $("printDriverBtn").classList.remove("hidden"); return setLabelStatus("Zebra Browser Print is running but has no default printer. Open its settings (icon by the clock) and pick the GX420d as the default.","err"); }
+    try{
+      await browserPrint("/write",{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:JSON.stringify({device:device,data:buildZpl(rows)})});
+      setLabelStatus("Sent "+rows.length+" label"+(rows.length>1?"s":"")+" to "+(device.name||"the Zebra")+".","ok");
+    }catch(e){ $("printDriverBtn").classList.remove("hidden"); setLabelStatus("The Zebra didn’t accept the labels: "+(e.message||e)+". Check it’s on and has labels, then try again.","err"); }
+  }
+
   function printLabels(){
+    const rowsZ=chosenRows(); if(!rowsZ.length) return setLabelStatus("Select at least one tray to print.","err");
+    if(!isIOS) return printZebra(rowsZ); // computer: straight to the Zebra
+    return printLabelsDriver();
+  }
+
+  function printLabelsDriver(){
     const rows=chosenRows(); if(!rows.length) return setLabelStatus("Select at least one tray to print.","err");
     if(isIOS) return shareLabelsPdf(rows); // iPhones can't open the print screen from a home-screen app
     const {w,h}=labelDims(), qr=Math.min(h*0.92, w*0.5).toFixed(2), {big,small}=labelFonts(w,h);
@@ -691,6 +743,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   $("selAll").onclick=()=>$("labelsList").querySelectorAll("input").forEach(i=>i.checked=true);
   $("selNone").onclick=()=>$("labelsList").querySelectorAll("input").forEach(i=>i.checked=false);
   $("refreshBtn").onclick=async()=>{ setStatus("Refreshing…","info"); try{ const d=await api({action:"boot",days:TRAY_DAYS}); trays=new Map(d.trays.map(t=>[t.key,t])); renderDates(); setStatus("Up to date.","ok"); }catch(e){ if(e.pin) return showPin(e.message); setStatus(e.message,"err"); } };  $("printBtn").onclick=printLabels;
+  $("printDriverBtn").onclick=printLabelsDriver;
 
   if(load("kl-pin")) start(); else showPin("");
 })();
