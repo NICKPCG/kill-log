@@ -152,6 +152,13 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .list input{width:20px;min-height:20px;height:20px;accent-color:var(--purple)}
 .list .k{color:var(--t3);margin-left:auto;white-space:nowrap;font:12px "DM Mono",monospace}
 
+/* label position */
+.nudge{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 10px;padding:12px;border:1px solid var(--div);border-radius:10px;background:var(--row)}
+.nudgeLbl{font:11px "DM Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--t3)}
+.nudgeVal{font-weight:600;color:var(--lime);text-align:right;font-variant-numeric:tabular-nums}
+.nudgeBtns{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.nudgeBtns .btn{min-height:44px;padding:8px 6px;font-size:14px}
+
 /* PIN screen */
 .pin{max-width:360px;margin:14vh auto 0;padding:0 16px;text-align:center}
 .pin h1{font-size:28px;margin:0 0 6px}
@@ -236,6 +243,15 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div class="row mt"><button class="btn grow" id="selAll">Select all</button><button class="btn grow" id="selNone">Clear</button><button class="btn grow" id="refreshBtn">Refresh</button></div>
       <div class="list" id="labelsList"></div>
       <button class="btn primary mt" id="printBtn" style="width:100%">Print labels</button>
+      <div class="nudge mt">
+        <span class="nudgeLbl">Label position</span>
+        <span class="nudgeVal" id="nudgeVal" aria-live="polite">Centered</span>
+        <div class="nudgeBtns">
+          <button class="btn" type="button" id="nudgeUp" aria-label="Move label printing up">▲ Up</button>
+          <button class="btn" type="button" id="nudgeDown" aria-label="Move label printing down">▼ Down</button>
+          <button class="btn" type="button" id="nudgeReset">Reset</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -558,6 +574,18 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   function labelDims(){ return {w:LABEL.width,h:LABEL.height,dpi:LABEL.dpi}; }
   const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
   // One label per PDF page at the exact label size; QR drawn as solid squares so it prints crisp.
+  // ----- label position: positive = printed higher on the label. Saved on this device. -----
+  const NUDGE_STEP=0.02, NUDGE_MAX=0.3;
+  let nudge=parseFloat(load("kl-nudge"))||0;
+  function showNudge(){
+    const v=Math.abs(nudge);
+    $("nudgeVal").textContent = v<0.001 ? "Centered" : (nudge>0?"Up ":"Down ")+v.toFixed(2)+" in";
+  }
+  function setNudge(n){
+    nudge=Math.round(Math.max(-NUDGE_MAX,Math.min(NUDGE_MAX,n))*100)/100;
+    store("kl-nudge",String(nudge)); showNudge();
+  }
+
   function labelsPdf(rows){
     const {w,h}=labelDims(), W=w*72, H=h*72, pad=0.04*72;
     const doc=new window.jspdf.jsPDF({orientation:W>=H?"landscape":"portrait",unit:"pt",format:[W,H]});
@@ -566,15 +594,16 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     rows.forEach((r,i)=>{
       if(i) doc.addPage([W,H],W>=H?"landscape":"portrait");
       const q=qrcode(0,"M"); q.addData(r.key); q.make();
-      const n=q.getModuleCount(), side=H-2*pad, cell=side/(n+8), x0=pad+4*cell, y0=pad+4*cell;
+      const shift=nudge*72; // points; positive moves up
+      const n=q.getModuleCount(), side=H-2*pad, cell=side/(n+8), x0=pad+4*cell, y0=pad+4*cell-shift;
       doc.setFillColor(0,0,0);
       for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(q.isDark(y,x)) doc.rect(x0+x*cell,y0+y*cell,cell+0.05,cell+0.05,"F");
-      const tx=pad+side+4, tw=W-tx-pad; let ty=pad+big;
+      const tx=pad+side+4, tw=W-tx-pad; let ty=pad+big-shift;
       doc.setTextColor(0,0,0);
       doc.setFont("helvetica","bold"); doc.setFontSize(big); doc.text(clean(r.key),tx,ty);
       doc.setFont("helvetica","normal"); doc.setFontSize(small);
       const lines=[clean(r.cultivar),"Cut "+clean(r.cutDate)+" "+clean(r.qty)+" "+clean(r.medium)].concat(r.tray?["Tray "+clean(r.tray)]:[]);
-      lines.forEach(l=>{ ty+=small*1.25; if(ty<=H-pad) doc.text(doc.splitTextToSize(l,tw)[0]||"",tx,ty); });
+      lines.forEach(l=>{ ty+=small*1.25; if(ty<=H-pad-shift) doc.text(doc.splitTextToSize(l,tw)[0]||"",tx,ty); });
     });
     return doc.output("blob");
   }
@@ -594,7 +623,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     const {w,h}=labelDims(), qr=(h*0.92).toFixed(2), big=h>=2?14:Math.max(9,Math.round(h*13)), small=h>=2?10:Math.max(6.5,Math.round(h*8));
     const body=rows.map(r=>{ const q=qrcode(0,"M"); q.addData(r.key); q.make();
       return '<div class="lbl">'+q.createSvgTag({cellSize:4,margin:16,scalable:true})+'<div class="t"><b>'+esc(r.key)+'</b><span>'+esc(r.cultivar)+'</span><span>Cut '+esc(r.cutDate)+' '+esc(r.qty)+' '+esc(r.medium)+'</span>'+(r.tray?'<span>Tray '+esc(r.tray)+'</span>':'')+'</div></div>'; }).join("");
-    const css='@page{size:'+w+'in '+h+'in;margin:0}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;color:#000}.lbl{width:'+w+'in;height:'+h+'in;padding:.02in;display:flex;gap:.06in;align-items:center;overflow:hidden;page-break-after:always;break-after:page;box-sizing:border-box}.lbl:last-child{page-break-after:auto;break-after:auto}.lbl svg{width:'+qr+'in;height:'+qr+'in;flex:none;shape-rendering:crispEdges}.t{min-width:0}.t b{display:block;font-size:'+big+'pt;line-height:1.1}.t span{display:block;font-size:'+small+'pt;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+    const css='@page{size:'+w+'in '+h+'in;margin:0}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;color:#000}.lbl{width:'+w+'in;height:'+h+'in;padding:.02in;display:flex;gap:.06in;align-items:center;overflow:hidden;page-break-after:always;break-after:page;box-sizing:border-box}.lbl:last-child{page-break-after:auto;break-after:auto}.lbl svg{width:'+qr+'in;height:'+qr+'in;flex:none;shape-rendering:crispEdges}.t{min-width:0}.t b{display:block;font-size:'+big+'pt;line-height:1.1}.t span{display:block;font-size:'+small+'pt;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
+      '.lbl>*{position:relative;top:'+(-nudge).toFixed(2)+'in}';
     // Print from this page itself (no new window), so you land right back in the app afterwards
     let sheet=$("printSheet"); if(!sheet){ sheet=document.createElement("div"); sheet.id="printSheet"; document.body.append(sheet); }
     sheet.innerHTML=body;
@@ -683,6 +713,10 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   $("selAll").onclick=()=>$("labelsList").querySelectorAll("input").forEach(i=>i.checked=true);
   $("selNone").onclick=()=>$("labelsList").querySelectorAll("input").forEach(i=>i.checked=false);
   $("refreshBtn").onclick=async()=>{ setStatus("Refreshing…","info"); try{ const d=await api({action:"boot",days:TRAY_DAYS}); trays=new Map(d.trays.map(t=>[t.key,t])); renderDates(); setStatus("Up to date.","ok"); }catch(e){ if(e.pin) return showPin(e.message); setStatus(e.message,"err"); } };  $("printBtn").onclick=printLabels;
+  $("nudgeUp").onclick=()=>setNudge(nudge+NUDGE_STEP);
+  $("nudgeDown").onclick=()=>setNudge(nudge-NUDGE_STEP);
+  $("nudgeReset").onclick=()=>setNudge(0);
+  showNudge();
 
   if(load("kl-pin")) start(); else showPin("");
 })();
