@@ -152,13 +152,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .list input{width:20px;min-height:20px;height:20px;accent-color:var(--purple)}
 .list .k{color:var(--t3);margin-left:auto;white-space:nowrap;font:12px "DM Mono",monospace}
 
-/* label position */
-.nudge{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 10px;padding:12px;border:1px solid var(--div);border-radius:10px;background:var(--row)}
-.nudgeLbl{font:11px "DM Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--t3)}
-.nudgeVal{font-weight:600;color:var(--lime);text-align:right;font-variant-numeric:tabular-nums}
-.nudgeBtns{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
-.nudgeBtns .btn{min-height:44px;padding:8px 6px;font-size:14px}
-
 /* PIN screen */
 .pin{max-width:360px;margin:14vh auto 0;padding:0 16px;text-align:center}
 .pin h1{font-size:28px;margin:0 0 6px}
@@ -243,15 +236,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div class="row mt"><button class="btn grow" id="selAll">Select all</button><button class="btn grow" id="selNone">Clear</button><button class="btn grow" id="refreshBtn">Refresh</button></div>
       <div class="list" id="labelsList"></div>
       <button class="btn primary mt" id="printBtn" style="width:100%">Print labels</button>
-      <div class="nudge mt">
-        <span class="nudgeLbl">Label position</span>
-        <span class="nudgeVal" id="nudgeVal" aria-live="polite">Centered</span>
-        <div class="nudgeBtns">
-          <button class="btn" type="button" id="nudgeUp" aria-label="Move label printing up">▲ Up</button>
-          <button class="btn" type="button" id="nudgeDown" aria-label="Move label printing down">▼ Down</button>
-          <button class="btn" type="button" id="nudgeReset">Reset</button>
-        </div>
-      </div>
     </div>
   </section>
 
@@ -574,17 +558,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   function labelDims(){ return {w:LABEL.width,h:LABEL.height,dpi:LABEL.dpi}; }
   const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
   // One label per PDF page at the exact label size; QR drawn as solid squares so it prints crisp.
-  // ----- label position: positive = printed higher on the label. Saved on this device. -----
-  const NUDGE_STEP=0.02, NUDGE_MAX=0.3;
-  let nudge=parseFloat(load("kl-nudge"))||0;
-  function showNudge(){
-    const v=Math.abs(nudge);
-    $("nudgeVal").textContent = v<0.001 ? "Centered" : (nudge>0?"Up ":"Down ")+v.toFixed(2)+" in";
-  }
-  function setNudge(n){
-    nudge=Math.round(Math.max(-NUDGE_MAX,Math.min(NUDGE_MAX,n))*100)/100;
-    store("kl-nudge",String(nudge)); showNudge();
-  }
+  const nudge=0; try{ localStorage.removeItem("kl-nudge"); }catch(e){}
 
   function labelsPdf(rows){
     const {w,h}=labelDims(), W=w*72, H=h*72, pad=0.04*72;
@@ -713,10 +687,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   $("selAll").onclick=()=>$("labelsList").querySelectorAll("input").forEach(i=>i.checked=true);
   $("selNone").onclick=()=>$("labelsList").querySelectorAll("input").forEach(i=>i.checked=false);
   $("refreshBtn").onclick=async()=>{ setStatus("Refreshing…","info"); try{ const d=await api({action:"boot",days:TRAY_DAYS}); trays=new Map(d.trays.map(t=>[t.key,t])); renderDates(); setStatus("Up to date.","ok"); }catch(e){ if(e.pin) return showPin(e.message); setStatus(e.message,"err"); } };  $("printBtn").onclick=printLabels;
-  $("nudgeUp").onclick=()=>setNudge(nudge+NUDGE_STEP);
-  $("nudgeDown").onclick=()=>setNudge(nudge-NUDGE_STEP);
-  $("nudgeReset").onclick=()=>setNudge(0);
-  showNudge();
 
   if(load("kl-pin")) start(); else showPin("");
 })();
