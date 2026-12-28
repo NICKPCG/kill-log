@@ -87,11 +87,16 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .vf{position:relative;height:34vh;min-height:200px;background:#000;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--t2);text-align:center}
 .vf video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .vf .idle{position:relative;padding:20px}
+.vf.off{height:auto;min-height:0}
+.vf.off .idle{padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left}
+.vf.off .idle p{margin:0!important}
+.camRow{display:flex;justify-content:flex-end}
+.camOff{min-height:44px;padding:8px 4px 0;border:0;background:none;color:var(--t2);font:500 14px Inter,sans-serif;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .ret{position:absolute;left:50%;top:50%;width:56%;aspect-ratio:1;max-height:80%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:14px;box-shadow:0 0 0 200vmax rgba(0,0,0,.35);transition:border-color .2s,box-shadow .2s}
 .ret.hit{border-color:var(--good);box-shadow:0 0 0 200vmax rgba(52,211,153,.62);transition:none}
 
 /* Log Kills / Combine Trays switch */
-.modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:5px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:5px}
 .modes button{border:0;background:transparent;color:var(--t3);font:600 16px Inter,sans-serif;min-height:50px;border-radius:10px;cursor:pointer}
 .modes button[aria-selected="true"]{background:var(--purple);color:#fff}
 
@@ -192,6 +197,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
         <button class="btn primary" id="camBtn">Turn on camera</button>
       </div>
     </div>
+    <div class="camRow"><button class="camOff hidden" type="button" id="camOffBtn">Turn camera off</button></div>
     <div class="modes"><button id="tabScan" aria-selected="true">Log Kills</button><button id="tabCombine" aria-selected="false">Combine Trays</button></div>
   </div>
   <div id="status" class="status info">Loading trays…</div>
@@ -500,21 +506,33 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       return jsqrAt(v,cw,cw,Math.round(cw*s),Math.round(cw*s),sx,sy); }
     const s=Math.min(1,960/Math.max(W,H)); return jsqrAt(v,W,H,Math.round(W*s),Math.round(H*s));
   }
+  // Camera on/off: the choice is remembered on this phone. Off stays off until someone taps Turn on camera.
+  let camWanted = load("kl-cam")!=="off", camStarting=false;
+  function camUi(on){
+    $("vf").classList.toggle("off",!on);
+    $("vfIdle").classList.toggle("hidden",on); $("ret").classList.toggle("hidden",!on); $("camOffBtn").classList.toggle("hidden",!on);
+    if(!on) $("video").srcObject=null;
+  }
+  function camOn(){ camWanted=true; store("kl-cam","on"); startCam(); }
+  function camOff(){ camWanted=false; store("kl-cam","off"); stopCam(); setStatus("Camera is off. Tap Turn on camera to scan again.","info"); }
   async function startCam(){
-    if(stream) return;
+    if(stream || camStarting || !camWanted){ if(!stream) camUi(false); return; }
+    camStarting=true;
     try{
       stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}}});
     }catch(e){
-      stream=null; $("vfIdle").classList.remove("hidden"); $("ret").classList.add("hidden");
+      camStarting=false; stream=null; camUi(false);
       setStatus("Allow camera access for this page (Settings → Safari → Camera → Allow), then tap Turn on camera.","warn"); return;
     }
+    camStarting=false;
+    if(!camWanted){ stopCam(); return; } // turned off while it was starting
     const tr=stream.getVideoTracks()[0];
     try{ const caps=tr.getCapabilities?tr.getCapabilities():{}; const adv={};
       if(caps.focusMode&&caps.focusMode.includes("continuous")) adv.focusMode="continuous";
       if(caps.zoom&&caps.zoom.max>=1.5) adv.zoom=1.5; // lets you hold the phone farther away, where it can focus
       if(Object.keys(adv).length) await tr.applyConstraints({advanced:[adv]}); }catch(e){}
     const v=$("video"); v.srcObject=stream; await v.play().catch(()=>{});
-    $("vfIdle").classList.add("hidden"); $("ret").classList.remove("hidden");
+    camUi(true);
     const tick=async()=>{
       if(!stream) return;
       if(v.readyState>=2 && !busy && mode()!=="labels" && !$("app").classList.contains("hidden") && $("pad").classList.contains("hidden")){
@@ -530,14 +548,15 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
     };
     tick();
   }
-  function stopCam(){ clearTimeout(timer); if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } }
+  function stopCam(){ clearTimeout(timer); if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } camUi(false); }
   function flash(){ $("ret").classList.add("hit"); setTimeout(()=>$("ret").classList.remove("hit"),700); }
   let actx=null;
   function beep(){ try{ actx=actx||new (window.AudioContext||window.webkitAudioContext)(); const o=actx.createOscillator(), g=actx.createGain(); o.frequency.value=1200; g.gain.value=.08; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime+.08); }catch(e){} }
   document.addEventListener("touchend",()=>{ try{ actx=actx||new (window.AudioContext||window.webkitAudioContext)(); if(actx.state==="suspended") actx.resume(); }catch(e){} },{once:true});
   // save battery: camera off when the app is in the background or on the Labels tab
   document.addEventListener("visibilitychange",()=>{ if(document.hidden) stopCam(); else if(!$("app").classList.contains("hidden")) startCam(); });
-  $("camBtn").onclick=startCam;
+  $("camBtn").onclick=camOn;
+  $("camOffBtn").onclick=camOff;
 
   // ---------- labels ----------
   function recentRows(){ const cutoff=new Date(); cutoff.setHours(0,0,0,0); cutoff.setDate(cutoff.getDate()-LABEL_DAYS); return [...trays.values()].filter(t=>t.cutMs>=cutoff.getTime()); }
