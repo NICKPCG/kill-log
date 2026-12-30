@@ -96,8 +96,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
 .ret.hit{border-color:var(--good);box-shadow:0 0 0 200vmax rgba(52,211,153,.62);transition:none}
 
 /* Log Kills / Combine Trays switch */
-.modes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:5px}
-.modes button{border:0;background:transparent;color:var(--t3);font:600 15px/1.15 Inter,sans-serif;min-height:50px;padding:4px 6px;border-radius:10px;cursor:pointer}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:5px}
+.modes button{border:0;background:transparent;color:var(--t3);font:600 16px/1.15 Inter,sans-serif;min-height:50px;padding:4px 6px;border-radius:10px;cursor:pointer}
 .modes button[aria-selected="true"]{background:var(--purple);color:#fff}
 
 /* tray card */
@@ -198,7 +198,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       </div>
     </div>
     <div class="camRow"><button class="camOff hidden" type="button" id="camOffBtn">Turn camera off</button></div>
-    <div class="modes"><button id="tabScan" aria-selected="true">Log Kills</button><button id="tabCombine" aria-selected="false">Combine Trays</button><button id="tabFill" aria-selected="false">Fill Order</button></div>
+    <div class="modes"><button id="tabScan" aria-selected="true">Log Kills</button><button id="tabCombine" aria-selected="false">Combine Trays</button></div>
   </div>
   <div id="status" class="status info">Loading trays…</div>
 
@@ -232,15 +232,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       <div id="cSources"><p class="empty">Then scan each partial tray you’re emptying into it.</p></div>
       <div id="cSummary" class="csum hidden"></div>
       <div class="row mt"><button class="btn grow" id="cReset" type="button">Start over</button><button class="btn primary grow" id="cGo" type="button" disabled>Combine</button></div>
-    </div>
-  </section>
-
-  <section id="viewFill" class="hidden">
-    <div class="panel">
-      <h3 class="ch">Trays pulled for the order</h3>
-      <div id="fTrays"><p class="empty">Scan each tray as you pull it. It takes the whole tray unless you change the number.</p></div>
-      <div id="fSummary" class="csum hidden"></div>
-      <div class="row mt"><button class="btn grow" id="fReset" type="button">Start over</button><button class="btn primary grow" id="fGo" type="button" disabled>Fill Order</button></div>
     </div>
   </section>
 
@@ -336,8 +327,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   function me(){ return ""; } // "Scanning as" is turned off for now; Harvester is left blank
 
   // ---------- tray ----------
-  function mode(){ return !$("viewCombine").classList.contains("hidden") ? "combine" : !$("viewFill").classList.contains("hidden") ? "fill" : !$("viewLabels").classList.contains("hidden") ? "labels" : "scan"; }
-  function routeKey(key){ const m=mode(); if(m==="combine") addCombine(key); else if(m==="fill") addFill(key); else openTray(key); }
+  function mode(){ return !$("viewCombine").classList.contains("hidden") ? "combine" : !$("viewLabels").classList.contains("hidden") ? "labels" : "scan"; }
+  function routeKey(key){ const m=mode(); if(m==="combine") addCombine(key); else openTray(key); }
 
   async function openTray(key){
     if(current && current.key===key) return;
@@ -505,70 +496,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
       .finally(()=>{ pending--; showSaving(); });
   }
   window.addEventListener("beforeunload",e=>{ if(pending>0){ e.preventDefault(); e.returnValue=""; } });
-
-  // ---------- fill order: trays pulled for an order come out of the counts ----------
-  let fill=[];
-  async function addFill(key){
-    beep();
-    let t; try{ t=await trayFor(key); }catch(e){ if(e.pin) return showPin(e.message); return setStatus(e.message,"err"); }
-    if(fill.some(f=>f.t.key===t.key)) return setStatus(showKey(t.key)+" is already on the list.","warn");
-    if(t.adj<=0) return setStatus(showKey(t.key)+" has no plants left.","warn");
-    fill.push({t,qty:t.adj}); renderFill();
-    setStatus("Added "+showKey(t.key)+": taking all "+t.adj+". Tap the number if you took fewer.","info");
-  }
-  function renderFill(){
-    const box=$("fTrays"); box.textContent="";
-    if(!fill.length){ box.innerHTML='<p class="empty">Scan each tray as you pull it. It takes the whole tray unless you change the number.</p>'; }
-    fill.forEach((f,i)=>{
-      const t=f.t, c=document.createElement("div"); c.className="ccard";
-      const l=document.createElement("div"); l.style.minWidth="0";
-      const nm=document.createElement("div"); nm.className="nm"; nm.textContent=t.cultivar+" · "+showKey(t.key);
-      const sub=document.createElement("div"); sub.className="sub"; sub.textContent="has "+t.adj+" · cut "+t.cutDate+(t.medium?" · "+t.medium:"");
-      l.append(nm,sub);
-      const q=document.createElement("button"); q.type="button"; q.className="qtyChip"; q.textContent=f.qty;
-      q.setAttribute("aria-label","Plants taken from "+t.key+": "+f.qty+". Tap to change.");
-      q.onclick=()=>openNumPad({ title:"Plants taken", hint:"How many from "+showKey(t.key)+"? (has "+t.adj+")", max:t.adj, current:f.qty,
-        limitMsg:"Max "+t.adj+": that’s all "+showKey(t.key)+" has", onDone:n=>{ if(n>0) f.qty=Math.min(n,t.adj); renderFill(); } });
-      const x=document.createElement("button"); x.type="button"; x.className="x"; x.textContent="✕"; x.setAttribute("aria-label","Remove "+t.key);
-      x.onclick=()=>{ fill.splice(i,1); renderFill(); };
-      const right=document.createElement("div"); right.style.display="flex"; right.style.alignItems="center"; right.append(q,x);
-      c.append(l,right); box.append(c);
-    });
-    const total=fill.reduce((a,f)=>a+(f.qty||0),0), sum=$("fSummary");
-    $("fGo").disabled=!(fill.length && fill.every(f=>f.qty>0));
-    if(total){
-      const byCult={}; fill.forEach(f=>{ byCult[f.t.cultivar]=(byCult[f.t.cultivar]||0)+f.qty; });
-      sum.classList.remove("hidden");
-      sum.textContent="Taking "+total+" plant"+(total>1?"s":"")+" from "+fill.length+" tray"+(fill.length>1?"s":"")+": "+Object.keys(byCult).map(c=>byCult[c]+" "+c).join(", ")+".";
-    } else sum.classList.add("hidden");
-  }
-  function doFill(){
-    if(!fill.length) return;
-    const job=fill.map(f=>({t:f.t,qty:f.qty}));
-    const total=job.reduce((a,f)=>a+f.qty,0);
-    job.forEach(f=>{ f.t.adj-=f.qty; });        // counts update right away
-    fill=[]; renderFill();
-    if(current) renderTray();
-    setStatus("Filled "+total+" from "+job.length+" tray"+(job.length>1?"s":"")+". Saving in the background — scan the next order’s trays.","ok");
-    if(navigator.vibrate) navigator.vibrate(60);
-    pending++; showSaving();
-    saveChain=saveChain.then(()=>api({action:"fill",trays:job.map(f=>({key:f.t.key,qty:f.qty})),by:me()},true))
-      .then(r=>{
-        r.trays.forEach(x=>{ const s=trays.get(x.key); if(s) s.adj=x.adj; });
-        if(current) renderTray();
-        $("logEmpty").classList.add("hidden");
-        const li=document.createElement("li"), a=document.createElement("span"), b=document.createElement("span");
-        a.textContent="Filled order from "+r.trays.map(x=>showKey(x.key)).join(", "); b.className="q"; b.style.color="var(--lime)"; b.textContent="−"+r.total; li.append(a,b); $("logList").prepend(li);
-      })
-      .catch(e=>{
-        job.forEach(f=>{ f.t.adj+=f.qty; });
-        if(current) renderTray();
-        if(e.pin) return showPin(e.message);
-        setStatus("Fill from "+job.map(f=>showKey(f.t.key)+" ("+f.qty+")").join(", ")+" did NOT save: "+e.message+(e.network?" Check the APP FILL LOG before redoing it.":" Please redo it."),"err");
-        if(navigator.vibrate) navigator.vibrate([80,60,80]);
-      })
-      .finally(()=>{ pending--; showSaving(); });
-  }
 
   // ---------- camera: stays on and keeps scanning ----------
   let stream=null, timer=null, pass=0, detector=null, lastHit="", lastHitAt=0;
@@ -773,18 +700,16 @@ input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width
   function tab(name){
     if(name!=="labels") lastScanMode=name;
     $("tabLabels").textContent = name==="labels" ? "← Scanner" : "Labels";
-    [["scan","tabScan","viewScan"],["combine","tabCombine","viewCombine"],["fill","tabFill","viewFill"],["labels","tabLabels","viewLabels"]].forEach(([n,t,v])=>{
+    [["scan","tabScan","viewScan"],["combine","tabCombine","viewCombine"],["labels","tabLabels","viewLabels"]].forEach(([n,t,v])=>{
       $(t).setAttribute("aria-selected",String(n===name)); $(v).classList.toggle("hidden",n!==name); });
     $("scanArea").classList.toggle("hidden",name==="labels"); // camera keeps running so iPhone doesn’t re-ask
     lastHit="";
     if(name==="labels") renderDates();
-    else { startCam(); if(name==="combine"){ renderCombo(); if(!combo.to) setStatus("Scan the tray you’re combining into.","info"); } else if(name==="fill"){ renderFill(); if(!fill.length) setStatus("Scan each tray you pull for the order.","info"); } else setStatus(current?"":"Ready. Point the camera at a tray label.","ok"); }
+    else { startCam(); if(name==="combine"){ renderCombo(); if(!combo.to) setStatus("Scan the tray you’re combining into.","info"); } else setStatus(current?"":"Ready. Point the camera at a tray label.","ok"); }
   }
-  $("tabScan").onclick=()=>tab("scan"); $("tabCombine").onclick=()=>tab("combine"); $("tabFill").onclick=()=>tab("fill"); $("tabLabels").onclick=()=>tab(mode()==="labels"?lastScanMode:"labels");
+  $("tabScan").onclick=()=>tab("scan"); $("tabCombine").onclick=()=>tab("combine"); $("tabLabels").onclick=()=>tab(mode()==="labels"?lastScanMode:"labels");
   $("cReset").onclick=()=>{ resetCombo(); setStatus("Scan the tray you’re combining into.","info"); };
   $("cGo").onclick=doCombine;
-  $("fReset").onclick=()=>{ fill=[]; renderFill(); setStatus("Scan each tray you pull for the order.","info"); };
-  $("fGo").onclick=doFill;
   $("killDate").value=todayISO();
   // ----- pop-up number pad (used by Log Kills and Combine Trays) -----
   // Opens blank every time: just type the new number. The current number shows faintly until you start typing.
